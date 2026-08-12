@@ -3841,6 +3841,12 @@ with tab_hist:
                             _b["lead_time_days"] = st.number_input("Lead time (days)", min_value=0,
                                 value=int(_b.get("lead_time_days") or 0), step=1, key=f"blt_{_bkey}")
                         with bc4:
+                            try:
+                                _cdd_val = datetime.strptime(_b.get("customer_delivery_date",""), "%d %b %Y").date() if _b.get("customer_delivery_date") else None
+                            except ValueError:
+                                _cdd_val = None
+                            _new_cdd = st.date_input("Delivery date", value=_cdd_val, key=f"bcdd_{_bkey}", format="DD/MM/YYYY")
+                            _b["customer_delivery_date"] = _new_cdd.strftime("%d %b %Y") if _new_cdd else ""
                             _b["delivered"] = st.checkbox("Delivered", value=_b.get("delivered", False),
                                 key=f"bdel_{_bkey}")
                         _computed_dd = compute_batch_delivery_date(_b)
@@ -3864,6 +3870,7 @@ with tab_hist:
                                 "received_date": _b.get("received_date", ""),
                                 "lead_time_days": int(_b.get("lead_time_days") or 0),
                                 "delivery_date": _cd.strftime("%d %b %Y") if _cd else "",
+                                "customer_delivery_date": _b.get("customer_delivery_date", ""),
                                 "delivered": bool(_b.get("delivered", False)),
                             })
                         if set_quote_delivery_batches(qid, _clean_batches, int(st.session_state[_total_qty_key])):
