@@ -564,6 +564,7 @@ _defaults = {
     "quote_tags": [],
     "cca_colour": "Brown — TimberTone",
     "cca_rate": 5.0,
+    "fr_cert_rate": 1000.0,
     "sel_grade":   "MR China",
     "odd_cthk": None, "odd_cwid": None, "odd_clen": None,
     "odd_qthk": None, "odd_qwid": None, "odd_qlen": None,
@@ -624,6 +625,7 @@ st.markdown("""
 DEFAULT_RATES = {"Kapur": 3800, "Balau": 5500, "Chengal": 6000, "Mixed Keruing": 650, "Pure Keruing": 1000, "Red Balau": 1800}
 DEFAULT_CCA_COLOUR = "Brown — TimberTone"
 DEFAULT_CCA_RATE   = 5.0
+DEFAULT_FR_CERT_RATE = 1000.0
 
 # ============================================================
 # RATE INPUTS
@@ -643,6 +645,7 @@ with rc7:
         st.session_state.rate_reset_key += 1  # new key suffix → widgets re-instantiate at value= defaults
         st.session_state.cca_colour = DEFAULT_CCA_COLOUR
         st.session_state.cca_rate = DEFAULT_CCA_RATE
+        st.session_state.fr_cert_rate = DEFAULT_FR_CERT_RATE
         st.toast("✅ Rates reset to defaults (incl. CCA)", icon="↩")
         st.rerun()
 
@@ -652,7 +655,7 @@ species_rate = {
 }
 
 # CCA Treatment inputs — shared across QB, Odd Size, Plywood tabs
-cc1, cc2, cc3 = st.columns([2, 2, 7])
+cc1, cc2, cc4, cc3 = st.columns([2, 2, 2, 5])
 with cc1:
     _cca_colour_opts = ["Brown — TimberTone", "Colourless"]
     cca_colour = st.selectbox(
@@ -668,6 +671,15 @@ with cc2:
         step=0.5, format="%.2f", key=f"cca_rate_inp_{_rk}"
     )
     st.session_state.cca_rate = cca_rate
+with cc4:
+    fr_cert_rate = st.number_input(
+        "FR Cert Rate (S$)", min_value=0.0,
+        value=float(st.session_state.fr_cert_rate),
+        step=50.0, format="%.2f", key=f"fr_cert_rate_inp_{_rk}",
+        help="Fire Retardant BS476 Part 7 Class 1 certificate — flat one-time charge, "
+             "not fixed. Adjust here per quote if giving a discount or bundling it in."
+    )
+    st.session_state.fr_cert_rate = fr_cert_rate
 st.divider()
 
 # ============================================================
@@ -1669,6 +1681,13 @@ def cca_badge_html(cca_on):
         if cca_on else ""
     )
 
+def fr_cert_badge_html(fr_on):
+    return (
+        '<span style="font-size:11px;padding:1px 8px;border-radius:99px;'
+        'background:#B45309;color:white;margin-left:6px">🔒 FR Cert</span>'
+        if fr_on else ""
+    )
+
 def cca_status_pill(items):
     """Small at-a-glance pill showing whether any item in this list has CCA
     treatment on. Returns "" (render nothing) if none do."""
@@ -2207,6 +2226,7 @@ with tab_odd:
             st.session_state.rate_reset_key += 1
             st.session_state.cca_colour = DEFAULT_CCA_COLOUR
             st.session_state.cca_rate = DEFAULT_CCA_RATE
+            st.session_state.fr_cert_rate = DEFAULT_FR_CERT_RATE
             st.toast("✅ Rates reset to defaults (incl. CCA)", icon="↩")
             st.rerun()
     with r0c4:
@@ -2823,6 +2843,8 @@ with tab_ply:
                         unsafe_allow_html=True)
             for i,item in enumerate(st.session_state.ply_items):
                 _ply_cca_on = item.get("cca", False)
+                _ply_fr_on = item.get("fr_cert", False)
+                _is_fr_grade = (item["grade"] == "Fire Retardant BS476")
                 _ply_profit_total = round(item['profit_ps']*item['actual_qty'],2)
                 _ply_pills = []
                 if item["moq_flag"]:
@@ -2835,15 +2857,26 @@ with tab_ply:
                     detail_line=f"Profit: S${_ply_profit_total:,.2f}",
                     price_line=price_line_with_cca(_ply_sell_r, _ply_cca_on, cca_rate,
                                                     item["actual_qty"], unit="sheet"),
-                    badge_html=cca_badge_html(_ply_cca_on),
+                    badge_html=cca_badge_html(_ply_cca_on) + (fr_cert_badge_html(_ply_fr_on) if _is_fr_grade else ""),
                 )
-                pc1, pc2, pc3 = st.columns([9, 1, 1])
+                if _is_fr_grade:
+                    pc1, pc2, pc3, pc4 = st.columns([8, 1, 1, 1])
+                else:
+                    pc1, pc2, pc3 = st.columns([9, 1, 1])
                 with pc2:
                     if st.button("CCA", key=f"cca_ply_{i}",
                                  help="Toggle CCA anti-termite / insect borer treatment"):
                         st.session_state.ply_items[i]["cca"] = not _ply_cca_on
                         st.session_state.ply_ready = False
                         st.rerun()
+                if _is_fr_grade:
+                    with pc4:
+                        if st.button("FR Cert", key=f"frcert_ply_{i}",
+                                     help="Toggle Fire Retardant BS476 Part 7 Class 1 certificate "
+                                          "— a flat one-time charge, added once per quote"):
+                            st.session_state.ply_items[i]["fr_cert"] = not _ply_fr_on
+                            st.session_state.ply_ready = False
+                            st.rerun()
                 with pc3:
                     if st.button("🗑️",key=f"dply_{i}"):
                         st.session_state.ply_items.pop(i); st.session_state.ply_ready=False; st.rerun()
@@ -2910,6 +2943,17 @@ with tab_ply:
                     else:
                         cl=f"{grade_display(item['grade'])} plywood {item['thk']}mm x 1.22m x 2.44m @ S${_sell_r:.2f}/sheet x {item['actual_qty']} = S${_ply_line_total:,.2f}{moq_note_txt}"
                         ply_reply.append(cl)
+
+                fr_cert_selected = any(x.get("fr_cert", False) for x in st.session_state.ply_items)
+                if fr_cert_selected:
+                    _ply_grand_with_cca += fr_cert_rate
+                    ply_reply.append(f"Fire-Retardant Certificate\n1 PC x S${fr_cert_rate:,.2f} = S${fr_cert_rate:,.2f}")
+                    ply_log.append({
+                        "heading": "Fire-Retardant Certificate",
+                        "rows": {"Qty": "1 PC", "Total Amount": f"S${fr_cert_rate:,.2f}"},
+                        "profit_line": f"S${fr_cert_rate:,.2f}", "margin_line": "100%", "small_qty": False,
+                        "moq_flag": False, "moq_note": ""
+                    })
 
                 has_fr=any("Fire Retardant" in x["grade"] for x in st.session_state.ply_items)
                 fr_note="\n* Note (Fire Retardant): Plywood may/will be wet & may/will have some powder when dried." if has_fr else ""
@@ -3141,6 +3185,17 @@ with tab_combined:
                         _ply_reply.append(
                             f"{grade_display(item['grade'])} plywood {item['thk']}mm x 1.22m x 2.44m @ S${_sell_r:.2f}/sheet x {item['actual_qty']} = S${_ply_line_total:,.2f}{moq_note_txt}"
                         )
+
+                _fr_cert_selected = any(x.get("fr_cert", False) for x in st.session_state.ply_items)
+                if _fr_cert_selected:
+                    combined_total += fr_cert_rate
+                    _ply_reply.append(f"Fire-Retardant Certificate\n1 PC x S${fr_cert_rate:,.2f} = S${fr_cert_rate:,.2f}")
+                    combined_log.append({
+                        "heading": "Fire-Retardant Certificate",
+                        "rows": {"Qty": "1 PC", "Total Amount": f"S${fr_cert_rate:,.2f}"},
+                        "profit_line": f"S${fr_cert_rate:,.2f}", "small_qty": False,
+                        "moq_flag": False, "moq_note": ""
+                    })
 
             # ---- Assemble sections, joining with a divider only between sections that actually have content ----
             combined_reply = []
