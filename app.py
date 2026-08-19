@@ -1068,16 +1068,21 @@ def set_quote_tags(qid, tags):
         return False
     return save_history(history)
 
-def set_quote_delivery_batches(qid, batches, total_qty):
+def set_quote_delivery_batches(qid, batches, total_qty, order_total_override=None):
     """Saves the delivery batch list plus the order's total quantity onto a
     closed quote. Each batch: {qty, amount_received, received_date,
-    lead_time_days, delivery_date, delivered}. Returns True on success."""
+    lead_time_days, delivery_date, customer_delivery_date, delivered, remarks}.
+    order_total_override lets the real invoiced/negotiated total (after
+    add-ons, GST, discounts etc.) replace the quoted/closed total for balance
+    calculations, without altering the original quote's figures. Returns True
+    on success."""
     history = load_history()
     found = False
     for q in history:
         if q.get("id") == qid:
             q["delivery_batches"] = batches
             q["delivery_total_qty"] = total_qty
+            q["delivery_order_total_override"] = order_total_override
             found = True
             break
     if not found:
@@ -3741,7 +3746,9 @@ with tab_hist:
                             else:
                                 delivery_badge = f" &nbsp;:blue-background[🚚 Next due {_next_dd.strftime('%d %b %Y')} ({_ndays}d)]"
                         delivery_badge += f" &nbsp;:gray-background[{_n_delivered}/{_n_total} batches delivered]"
-                    _order_total = closed_total if closed_total is not None else total
+                    _order_total = (q.get("delivery_order_total_override")
+                                     if q.get("delivery_order_total_override") is not None
+                                     else (closed_total if closed_total is not None else total))
                     _received = sum(float(b.get("amount_received", 0) or 0) for b in _batches)
                     _balance = round(_order_total - _received, 2)
                     if _balance > 0.005:
@@ -3781,7 +3788,18 @@ with tab_hist:
 
                 if is_closed:
                     st.caption("🚚 Delivery tracking")
-                    _order_total = closed_total if closed_total is not None else total
+                    _order_total_key = f"delordertotal_{key_suffix}"
+                    _default_order_total = (q.get("delivery_order_total_override")
+                                             if q.get("delivery_order_total_override") is not None
+                                             else (closed_total if closed_total is not None else total))
+                    _order_total = st.number_input(
+                        "Order total (S$)", min_value=0.0,
+                        value=float(_default_order_total), step=10.0, format="%.2f",
+                        key=_order_total_key,
+                        help="Pre-filled from the quoted/closed total — edit if the final "
+                             "invoiced amount differs after negotiation, add-ons (e.g. Fire "
+                             "Retardant cert), or GST."
+                    )
                     _batches_key = f"delbatches_{key_suffix}"
                     if _batches_key not in st.session_state:
                         st.session_state[_batches_key] = [dict(b) for b in q.get("delivery_batches", [])]
@@ -3851,6 +3869,10 @@ with tab_hist:
                                 key=f"bdel_{_bkey}")
                         _computed_dd = compute_batch_delivery_date(_b)
                         st.caption(f"Est. delivery: {_computed_dd.strftime('%d %b %Y') if _computed_dd else '— enter received date and lead time'}")
+                        _b["remarks"] = st.text_input(
+                            "Remarks", value=_b.get("remarks", ""), key=f"brmk_{_bkey}",
+                            placeholder="e.g. 50% deposit on confirmation, balance on delivery"
+                        )
                         if st.button("🗑️ Remove batch", key=f"bremove_{_bkey}"):
                             st.session_state[_batches_key].pop(_bi)
                             st.rerun()
@@ -3872,8 +3894,10 @@ with tab_hist:
                                 "delivery_date": _cd.strftime("%d %b %Y") if _cd else "",
                                 "customer_delivery_date": _b.get("customer_delivery_date", ""),
                                 "delivered": bool(_b.get("delivered", False)),
+                                "remarks": _b.get("remarks", ""),
                             })
-                        if set_quote_delivery_batches(qid, _clean_batches, int(st.session_state[_total_qty_key])):
+                        if set_quote_delivery_batches(qid, _clean_batches, int(st.session_state[_total_qty_key]),
+                                                       order_total_override=float(st.session_state[_order_total_key])):
                             st.session_state.delivery_due_checked = False
                             del st.session_state[_batches_key]
                             st.success("Delivery info saved."); st.rerun()
