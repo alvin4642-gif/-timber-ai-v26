@@ -565,6 +565,7 @@ _defaults = {
     "cca_colour": "Brown — TimberTone",
     "cca_rate": 5.0,
     "fr_cert_rate": 1000.0,
+    "ply_cca_rates": {3: 5.40, 6: 7.00, 9: 8.60, 12: 9.40, 15: 11.00, 18: 12.60, 25: 16.20},
     "sel_grade":   "MR China",
     "odd_cthk": None, "odd_cwid": None, "odd_clen": None,
     "odd_qthk": None, "odd_qwid": None, "odd_qlen": None,
@@ -626,6 +627,9 @@ DEFAULT_RATES = {"Kapur": 3800, "Balau": 5500, "Chengal": 6000, "Mixed Keruing":
 DEFAULT_CCA_COLOUR = "Brown — TimberTone"
 DEFAULT_CCA_RATE   = 5.0
 DEFAULT_FR_CERT_RATE = 1000.0
+DEFAULT_PLY_CCA_RATES = {3: 5.40, 6: 7.00, 9: 8.60, 12: 9.40, 15: 11.00, 18: 12.60, 25: 16.20}
+# Casting plywood is film-faced — CCA treatment doesn't apply to this group.
+CCA_EXCLUDED_PLY_GRADES = {"Casting Black China", "Casting Black Vietnam"}
 
 # ============================================================
 # RATE INPUTS
@@ -646,6 +650,7 @@ with rc7:
         st.session_state.cca_colour = DEFAULT_CCA_COLOUR
         st.session_state.cca_rate = DEFAULT_CCA_RATE
         st.session_state.fr_cert_rate = DEFAULT_FR_CERT_RATE
+        st.session_state.ply_cca_rates = dict(DEFAULT_PLY_CCA_RATES)
         st.toast("✅ Rates reset to defaults (incl. CCA)", icon="↩")
         st.rerun()
 
@@ -666,9 +671,11 @@ with cc1:
     st.session_state.cca_colour = cca_colour
 with cc2:
     cca_rate = st.number_input(
-        "CCA Rate (S$/pc)", min_value=0.0,
+        "CCA Rate (S$/pc) — Timber", min_value=0.0,
         value=float(st.session_state.cca_rate),
-        step=0.5, format="%.2f", key=f"cca_rate_inp_{_rk}"
+        step=0.5, format="%.2f", key=f"cca_rate_inp_{_rk}",
+        help="Flat rate used for Quote Builder and Odd Size timber items. "
+             "Plywood CCA uses the thickness-based table below instead."
     )
     st.session_state.cca_rate = cca_rate
 with cc4:
@@ -680,6 +687,20 @@ with cc4:
              "not fixed. Adjust here per quote if giving a discount or bundling it in."
     )
     st.session_state.fr_cert_rate = fr_cert_rate
+
+st.caption("CCA Rate — Plywood (S$/sheet), by thickness — excludes Casting Black China & Casting Black Vietnam (film-faced, CCA not applicable)")
+_ply_cca_thks = sorted(st.session_state.ply_cca_rates.keys())
+_pcca_cols = st.columns(len(_ply_cca_thks))
+_new_ply_cca_rates = {}
+for _pcc_i, _pcc_thk in enumerate(_ply_cca_thks):
+    with _pcca_cols[_pcc_i]:
+        _new_ply_cca_rates[_pcc_thk] = st.number_input(
+            f"{_pcc_thk}mm", min_value=0.0,
+            value=float(st.session_state.ply_cca_rates.get(_pcc_thk, 0.0)),
+            step=0.10, format="%.2f", key=f"plycca_{_pcc_thk}_{_rk}"
+        )
+st.session_state.ply_cca_rates = _new_ply_cca_rates
+ply_cca_rates = st.session_state.ply_cca_rates
 st.divider()
 
 # ============================================================
@@ -2227,6 +2248,7 @@ with tab_odd:
             st.session_state.cca_colour = DEFAULT_CCA_COLOUR
             st.session_state.cca_rate = DEFAULT_CCA_RATE
             st.session_state.fr_cert_rate = DEFAULT_FR_CERT_RATE
+            st.session_state.ply_cca_rates = dict(DEFAULT_PLY_CCA_RATES)
             st.toast("✅ Rates reset to defaults (incl. CCA)", icon="↩")
             st.rerun()
     with r0c4:
@@ -2842,9 +2864,13 @@ with tab_ply:
             st.markdown(f"**Items in Order**{cca_status_pill(st.session_state.ply_items)}",
                         unsafe_allow_html=True)
             for i,item in enumerate(st.session_state.ply_items):
-                _ply_cca_on = item.get("cca", False)
+                _is_cca_excluded = item["grade"] in CCA_EXCLUDED_PLY_GRADES
+                _ply_cca_on = item.get("cca", False) and not _is_cca_excluded
                 _ply_fr_on = item.get("fr_cert", False)
                 _is_fr_grade = (item["grade"] == "Fire Retardant BS476")
+                _ply_thk_cca_rate = ply_cca_rates.get(item["thk"])
+                _ply_cca_rate_missing = _ply_cca_on and (_ply_thk_cca_rate is None)
+                _ply_cca_rate_eff = _ply_thk_cca_rate if _ply_thk_cca_rate is not None else 0.0
                 _ply_profit_total = round(item['profit_ps']*item['actual_qty'],2)
                 _ply_pills = []
                 if item["moq_flag"]:
@@ -2855,20 +2881,21 @@ with tab_ply:
                     title=f"{grade_display(item['grade'])} {item['thk']}mm",
                     pills=_ply_pills,
                     detail_line=f"Profit: S${_ply_profit_total:,.2f}",
-                    price_line=price_line_with_cca(_ply_sell_r, _ply_cca_on, cca_rate,
+                    price_line=price_line_with_cca(_ply_sell_r, _ply_cca_on, _ply_cca_rate_eff,
                                                     item["actual_qty"], unit="sheet"),
                     badge_html=cca_badge_html(_ply_cca_on) + (fr_cert_badge_html(_ply_fr_on) if _is_fr_grade else ""),
+                    warn=_ply_cca_rate_missing,
+                    warn_note=f"No CCA rate set for {item['thk']}mm — added at S$0 for now, please update the rate table above" if _ply_cca_rate_missing else None,
                 )
-                if _is_fr_grade:
-                    pc1, pc2, pc3, pc4 = st.columns([8, 1, 1, 1])
-                else:
-                    pc1, pc2, pc3 = st.columns([9, 1, 1])
-                with pc2:
-                    if st.button("CCA", key=f"cca_ply_{i}",
-                                 help="Toggle CCA anti-termite / insect borer treatment"):
-                        st.session_state.ply_items[i]["cca"] = not _ply_cca_on
-                        st.session_state.ply_ready = False
-                        st.rerun()
+                pc1, pc2, pc3, pc4 = st.columns([8, 1, 1, 1])
+                if not _is_cca_excluded:
+                    with pc2:
+                        if st.button("CCA", key=f"cca_ply_{i}",
+                                     help="Toggle CCA anti-termite / insect borer treatment "
+                                          "(rate auto-fills from the thickness table above)"):
+                            st.session_state.ply_items[i]["cca"] = not _ply_cca_on
+                            st.session_state.ply_ready = False
+                            st.rerun()
                 if _is_fr_grade:
                     with pc4:
                         if st.button("FR Cert", key=f"frcert_ply_{i}",
@@ -2912,17 +2939,18 @@ with tab_ply:
                     _sell_r = item.get("sell_rounded", ceil_10cents(item["sell"]))
                     profit_total=round(item["profit_ps"]*item["actual_qty"],2)
                     moq_note_txt=f"\n(MOQ {item['actual_qty']} sheets applied)" if item["moq_flag"] else ""
-                    _ply_item_cca = item.get("cca", False)
+                    _ply_item_cca = item.get("cca", False) and (item["grade"] not in CCA_EXCLUDED_PLY_GRADES)
+                    _ply_item_cca_rate = ply_cca_rates.get(item["thk"], 0.0)
                     _ply_cca_badge_html = (
                         ' <span style="font-size:11px;padding:1px 8px;border-radius:99px;'
                         'background:#1D9E75;color:white;margin-left:6px">🧪 CCA</span>'
                         if _ply_item_cca else ""
                     )
                     _ply_log_rows = {"Cost (YC)":f"S${item['cost']}/sheet","Selling (plywood)":f"S${_sell_r:.2f}/sheet (rounded up to nearest 10 cents)"}
-                    _combined_ply = cca_combined_price(_sell_r, _ply_item_cca, cca_rate)
+                    _combined_ply = cca_combined_price(_sell_r, _ply_item_cca, _ply_item_cca_rate)
                     _ply_line_total = round(_combined_ply * item["actual_qty"], 2)
                     if _ply_item_cca:
-                        _ply_log_rows["CCA rate/sheet"]       = f"+ S${cca_rate:.2f} ({cca_colour})"
+                        _ply_log_rows["CCA rate/sheet"]       = f"+ S${_ply_item_cca_rate:.2f} ({item['thk']}mm, {cca_colour})"
                         _ply_log_rows["Combined price/sheet"] = f"S${_combined_ply:.2f}"
                     _ply_log_rows["Qty"]        = f"{item['actual_qty']} sheets"
                     _ply_log_rows["Total Amount"] = f"S${_ply_line_total:,.2f}"
@@ -3150,7 +3178,8 @@ with tab_combined:
                     _sell_r = item.get("sell_rounded", ceil_10cents(item["sell"]))
                     profit_total = round(item["profit_ps"] * item["actual_qty"], 2)
                     moq_note_txt = f"\n(MOQ {item['actual_qty']} sheets applied)" if item["moq_flag"] else ""
-                    _ply_item_cca = item.get("cca", False)
+                    _ply_item_cca = item.get("cca", False) and (item["grade"] not in CCA_EXCLUDED_PLY_GRADES)
+                    _ply_item_cca_rate = ply_cca_rates.get(item["thk"], 0.0)
                     _ply_cca_badge_html = (
                         ' <span style="font-size:11px;padding:1px 8px;border-radius:99px;'
                         'background:#1D9E75;color:white;margin-left:6px">🧪 CCA</span>'
@@ -3158,11 +3187,11 @@ with tab_combined:
                     )
                     _ply_log_rows = {"Cost (YC)": f"S${item['cost']}/sheet",
                                       "Selling (plywood)": f"S${_sell_r:.2f}/sheet (rounded up to nearest 10 cents)"}
-                    _combined_ply = cca_combined_price(_sell_r, _ply_item_cca, cca_rate)
+                    _combined_ply = cca_combined_price(_sell_r, _ply_item_cca, _ply_item_cca_rate)
                     _ply_line_total = round(_combined_ply * item["actual_qty"], 2)
                     if _ply_item_cca:
                         has_cca = True
-                        _ply_log_rows["CCA rate/sheet"] = f"+ S${cca_rate:.2f} ({cca_colour})"
+                        _ply_log_rows["CCA rate/sheet"] = f"+ S${_ply_item_cca_rate:.2f} ({item['thk']}mm, {cca_colour})"
                         _ply_log_rows["Combined price/sheet"] = f"S${_combined_ply:.2f}"
                     _ply_log_rows["Qty"] = f"{item['actual_qty']} sheets"
                     _ply_log_rows["Line total"] = f"S${_ply_line_total:,.2f}"
