@@ -886,7 +886,7 @@ def remove_supplier_compare_cost(supplier, grade, thk):
         return ok
     return True
 
-
+def update_ply_cost(grade, thk, new_cost):
     """Persists a new cost price for (grade, thk): updates the live override
     and appends one entry to the rate change log. Returns True on success."""
     overrides = load_ply_cost_overrides()
