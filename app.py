@@ -4052,4 +4052,4 @@ with tab_hist:
 # FOOTER
 # ============================================================
 st.markdown("---")
-st.caption("Timber AI Assistant V36  · ALVIN  ")
+st.caption("Timber AI Assistant V36  · ALVIN_LIM  ")
